@@ -1,5 +1,6 @@
 // Design check (Mera/_workspace/design-check/plan.md): sau khi Export DESIGNED, admin BE đọc lại
-// các layer đã cấu hình trong PSD và so với fill report → design_check_reports (Mongo chung).
+// các layer đã cấu hình trong PSD, AI so với đơn khách → design_check_reports (Mongo chung).
+// summary / counts / verdict từng field là phần so logic, chỉ còn lưu làm dữ liệu — UI dùng ai_summary.
 // CheckFlow đọc qua fulfill BE: GET /api/v2/design-check/:item_key, POST /api/v2/design-check/batch.
 
 export type DesignCheckVerdict =
@@ -13,6 +14,8 @@ export type DesignCheckVerdict =
   | "fill_incomplete" // lần điền đã cảnh báo field này (engine không điền được)
 
 export type DesignCheckSummary = "pass" | "attention" | "fail"
+/** Kết quả hiện cho người duyệt, chỉ theo AI. unchecked = AI không chạy. */
+export type DesignCheckAISummary = "pass" | "attention" | "fail" | "unchecked"
 export type DesignCheckStatus = "done" | "error" | "pending"
 
 export interface DesignCheckChild {
@@ -47,7 +50,7 @@ export interface DesignCheckFile {
 }
 
 export interface DesignCheckFeedback {
-  // miss = check pass mà Support trả sửa vì sai chữ; false_alarm = check fail mà Support confirm;
+  // miss = AI pass mà Support trả sửa vì sai chữ; false_alarm = AI fail mà Support confirm;
   // out_of_scope = trả sửa vì ảnh/bố cục/màu — ngoài phạm vi check text, input cho P5.
   kind: "miss" | "false_alarm" | "out_of_scope"
   change_type?: string
@@ -80,13 +83,24 @@ export interface DesignCheckReport {
   feedback?: DesignCheckFeedback[]
   /** AI check: Claude so layer đọc từ PSD (+ ảnh gen) với đơn khách — không có khi AI tắt/hết quota. */
   ai?: DesignCheckAI
+  /** Vì sao AI không chạy (hết credit, quá hạn mức ngày, lỗi mạng…). */
   ai_error?: string
+  /** fulfill BE tính từ ai; không có khi status khác done. */
+  ai_summary?: DesignCheckAISummary
+  ai_unread?: DesignCheckAIUnread[]
   /** Người dùng đánh giá AI check (đúng/sai từng lỗi, bỏ sót, nhận xét) — dữ liệu để cải thiện prompt. */
   ai_feedback?: DesignCheckAIFeedback[]
   /** Có người bấm "Kiểm lại" sau report này và report mới chưa có (đang chờ máy designer đọc lại). */
   recheck_requested_at?: string
   created_at: string
   finished_at?: string
+}
+
+/** Layer AI không xét được: unread = mất / không đọc được; no_option = không layer con nào khớp tên lựa chọn. */
+export interface DesignCheckAIUnread {
+  where: string
+  file?: string
+  kind: "unread" | "no_option"
 }
 
 export interface DesignCheckAIIssue {
@@ -135,6 +149,7 @@ export interface DesignCheckSummaryRow {
   item_key: string
   status: DesignCheckStatus
   summary?: DesignCheckSummary
+  ai_summary?: DesignCheckAISummary
   counts?: Partial<Record<DesignCheckVerdict, number>>
   created_at: string
 }
