@@ -143,7 +143,7 @@ export async function PATCH(
         if (wantMiss || wantOutOfScope || wantFalseAlarm) {
           const report = await meraClient.getDesignCheck(actor, item_key)
           if (report?.status === "done") {
-            if (wantMiss && report.summary === "pass") {
+            if (wantMiss && report.ai_summary === "pass") {
               await meraClient.postDesignCheckFeedback(actor, item_key, {
                 kind: "miss",
                 change_type: repair_scope ? `design_error_${repair_scope}` : change_type,
@@ -156,7 +156,7 @@ export async function PATCH(
                 change_type: "design_error_image",
                 note: order_note || undefined,
               })
-            } else if (wantFalseAlarm && report.summary === "fail") {
+            } else if (wantFalseAlarm && report.ai_summary === "fail") {
               await meraClient.postDesignCheckFeedback(actor, item_key, { kind: "false_alarm" })
             }
           }

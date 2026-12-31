@@ -1,15 +1,14 @@
 "use client"
 
-// Design check (Mera/_workspace/design-check/plan.md §4): engine đọc lại layer đã cấu hình trong
-// PSD sau khi designer làm và so với fill report. Panel này hiện kết quả cho Support — tham khảo,
-// KHÔNG chặn thao tác duyệt: pass vẫn phải xem ảnh, fail chỉ là chỗ cần nhìn kỹ.
+// Design check: engine đọc lại layer đã cấu hình trong PSD sau khi designer làm, AI so với đơn của
+// khách. Chỉ hiện kết quả AI (user 2026-12-31: bỏ phần so logic với dữ liệu điền — hay báo nhầm);
+// màu / nhãn lấy theo ai_summary do fulfill BE tính. Tham khảo, KHÔNG chặn thao tác duyệt.
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
+  HelpCircle,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -23,49 +22,9 @@ import type {
   DesignCheckAI,
   DesignCheckAIFeedback,
   DesignCheckAIRating,
-  DesignCheckField,
+  DesignCheckAIUnread,
   DesignCheckReport,
-  DesignCheckVerdict,
 } from "@/types/design-check"
-
-const VERDICT_LABEL: Record<DesignCheckVerdict, string> = {
-  match: "Khớp",
-  case_diff: "Khác hoa thường",
-  designer_fixed: "Designer đã sửa theo Personalization",
-  mismatch: "Sai lệch",
-  missing_content: "Thiếu nội dung",
-  layer_missing: "Mất layer",
-  unchecked: "Chưa kiểm tra",
-  fill_incomplete: "Engine chưa điền được",
-}
-
-const FAIL_VERDICTS: DesignCheckVerdict[] = ["mismatch", "missing_content", "layer_missing"]
-const ATTENTION_VERDICTS: DesignCheckVerdict[] = ["case_diff", "designer_fixed", "unchecked", "fill_incomplete"]
-
-function verdictTone(verdict: DesignCheckVerdict): "fail" | "attention" | "ok" {
-  if (FAIL_VERDICTS.includes(verdict)) return "fail"
-  if (ATTENTION_VERDICTS.includes(verdict)) return "attention"
-  return "ok"
-}
-
-function VerdictIcon({ verdict }: { verdict: DesignCheckVerdict }) {
-  const tone = verdictTone(verdict)
-  if (tone === "fail") return <XCircle className="h-3 w-3 text-red-600 shrink-0" />
-  if (tone === "attention") return <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
-  return <CheckCircle2 className="h-3 w-3 text-green-600 shrink-0" />
-}
-
-function visibilityText(field: DesignCheckField): { expected: string; actual: string } {
-  if (field.layer_type === "visibility") {
-    const visibleChildren = (field.children || []).filter((c) => c.visible).map((c) => c.name)
-    return {
-      expected: field.expected_child ? `hiện "${field.expected_child}"` : "(không layer con nào khớp)",
-      actual: visibleChildren.length > 0 ? `đang hiện "${visibleChildren.join('", "')}"` : "không layer con nào hiện",
-    }
-  }
-  const vn = (v?: boolean) => (v === undefined ? "?" : v ? "hiện" : "ẩn")
-  return { expected: vn(field.expected_visible), actual: vn(field.visible) }
-}
 
 // Tên PSD gọn: bỏ mã item ở đầu ("DAC-…-front.psd" → "front.psd") — để biết field nằm ở file nào
 // (cùng một field như Title có thể ở front lẫn label).
@@ -77,83 +36,9 @@ function shortFile(file: string, itemKey?: string) {
   return base
 }
 
-function FieldRow({ field, itemKey }: { field: DesignCheckField; itemKey?: string }) {
-  const tone = verdictTone(field.verdict)
-  const isText = field.layer_type === "text"
-  const vis = !isText ? visibilityText(field) : null
-  // Field khớp: mặc định gọn, bấm vào thì xổ chi tiết Cần / Trên PSD để đối chiếu.
-  const [open, setOpen] = useState(false)
-  const showDetail = tone !== "ok" || open
-  return (
-    <div
-      onClick={tone === "ok" ? () => setOpen((v) => !v) : undefined}
-      className={`rounded border px-2 py-1 text-xs ${
-        tone === "fail"
-          ? "border-red-200 bg-red-50"
-          : tone === "attention"
-            ? "border-amber-200 bg-amber-50"
-            : "border-gray-200 bg-white cursor-pointer hover:bg-gray-50"
-      }`}
-    >
-      <div className="flex items-center gap-1">
-        <VerdictIcon verdict={field.verdict} />
-        <span className="font-medium truncate" title={`${field.file} · ${field.layer_name}`}>
-          {field.label}
-        </span>
-        {field.file && (
-          <span
-            className="shrink-0 rounded bg-gray-100 px-1 text-[10px] text-gray-600"
-            title={`${field.file} · ${field.layer_name}`}
-          >
-            {shortFile(field.file, itemKey)}
-          </span>
-        )}
-        <span
-          className={`ml-auto text-[10px] whitespace-nowrap ${
-            tone === "fail" ? "text-red-600 font-semibold" : "text-gray-500"
-          }`}
-        >
-          {VERDICT_LABEL[field.verdict]}
-        </span>
-      </div>
-      {showDetail && (
-        <div className="mt-1 space-y-0.5">
-          {isText ? (
-            <>
-              {field.verdict !== "fill_incomplete" && (
-                <p className="text-gray-600">
-                  <span className="text-[10px] uppercase text-gray-400 mr-1">Cần</span>
-                  <span className="whitespace-pre-wrap break-words">{field.expected || "(trống)"}</span>
-                </p>
-              )}
-              <p className={tone === "fail" ? "text-red-600" : "text-gray-900"}>
-                <span className="text-[10px] uppercase text-gray-400 mr-1">Trên PSD</span>
-                <span className={`whitespace-pre-wrap break-words ${tone === "fail" ? "font-medium" : ""}`}>
-                  {field.actual !== undefined ? field.actual || "(trống)" : "(chưa kiểm tra)"}
-                </span>
-              </p>
-            </>
-          ) : (
-            <p className={tone === "fail" ? "text-red-600 font-medium" : "text-gray-700"}>
-              Cần {vis!.expected} — {vis!.actual}
-            </p>
-          )}
-          {tone !== "ok" && (
-            <p className={tone === "fail" ? "text-red-700" : "text-amber-800"}>
-              <span className="text-[10px] uppercase text-gray-400 mr-1">Nhận xét</span>
-              {VERDICT_LABEL[field.verdict]}
-            </p>
-          )}
-          {field.note && <p className="text-[10px] text-gray-500 italic">{field.note}</p>}
-        </div>
-      )}
-    </div>
-  )
-}
-
 // AI check image: Claude so nội dung các layer engine đọc (text, option bật/tắt) với personalization +
 // note của khách — hiểu được note sửa câu, "bỏ 2025"…; config có insert_image thì xem thêm ảnh _gen
-// cạnh ảnh khách. Tham khảo; logic khớp mà AI thấy lỗi thì badge thành CHÚ Ý.
+// cạnh ảnh khách.
 const AI_RATING_LABEL: Record<DesignCheckAIRating, string> = {
   correct: "Đúng",
   wrong: "Sai",
@@ -308,11 +193,13 @@ function AIReview({
   feedback,
   onRate,
   itemKey,
+  manual,
 }: {
   ai: DesignCheckAI
   feedback: DesignCheckAIFeedback[]
   onRate?: AIRate
   itemKey?: string
+  manual?: boolean
 }) {
   // Giữ chỉ số gốc trong ai.issues — feedback trỏ theo chỉ số đó, còn hiển thị thì lỗi trước lưu ý sau.
   const indexed = ai.issues.map((is, idx) => ({ is, idx }))
@@ -431,8 +318,14 @@ function AIReview({
         </div>
       )}
       <p className="mt-1 text-[10px] text-gray-400 italic">
-        AI so nội dung layer với đơn của khách{ai.gen_image ? ` + ảnh gen (${ai.gen_image})` : ""} — chỉ để tham khảo, có thể nhầm.
+        AI so chữ trên PSD với đơn của khách{ai.gen_image ? ` + ảnh gen (${ai.gen_image})` : ""} — không xem icon, cỡ chữ,
+        bố cục; chỉ để tham khảo, vẫn cần xem ảnh.
       </p>
+      {manual && (
+        <p className="text-[10px] text-gray-400 italic">
+          AI không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh
+        </p>
+      )}
       {onRate && (
         <div className="mt-1 border-t border-gray-100 pt-1">
           {editing && editing.issue < 0 ? (
@@ -470,6 +363,28 @@ function AIReview({
   )
 }
 
+function StatusLine({
+  icon,
+  title,
+  titleClass,
+  detail,
+}: {
+  icon: ReactNode
+  title: string
+  titleClass: string
+  detail?: string
+}) {
+  return (
+    <div className="flex items-center gap-2 mb-2">
+      {icon}
+      <div className="min-w-0">
+        <p className={`text-sm font-bold leading-tight ${titleClass}`}>{title}</p>
+        {detail && <p className="text-[11px] text-gray-600 break-words">{detail}</p>}
+      </div>
+    </div>
+  )
+}
+
 // Đang "Kiểm lại": hỏi lại report mỗi chừng này — verify nằm cuối hàng đợi máy designer, vài phút.
 const RECHECK_POLL_MS = 10_000
 // Tự kiểm item chưa có report: chờ tối đa chừng này rồi thôi (product type chưa cấu hình design
@@ -480,7 +395,6 @@ export function DesignCheckPanel({ itemKey }: { itemKey: string }) {
   const { getToken } = useAuth()
   const [report, setReport] = useState<DesignCheckReport | null>(null)
   const [state, setState] = useState<"loading" | "none" | "ready" | "error">("loading")
-  const [showMatches, setShowMatches] = useState(false)
   const [requesting, setRequesting] = useState(false)
   const [recheckErr, setRecheckErr] = useState("")
   // Tự kiểm khi chưa có report: autoAt = lúc đã gửi yêu cầu (null = chưa/bỏ cuộc).
@@ -508,7 +422,6 @@ export function DesignCheckPanel({ itemKey }: { itemKey: string }) {
     let cancelled = false
     setReport(null)
     setState("loading")
-    setShowMatches(false)
     setRecheckErr("")
     setAutoAt(null)
     fetchReport().then((r) => {
@@ -612,14 +525,6 @@ export function DesignCheckPanel({ itemKey }: { itemKey: string }) {
     }
   }
 
-  const { problems, matches } = useMemo(() => {
-    const fields = report?.fields || []
-    return {
-      problems: fields.filter((f) => verdictTone(f.verdict) !== "ok"),
-      matches: fields.filter((f) => verdictTone(f.verdict) === "ok"),
-    }
-  }, [report])
-
   // Đánh giá AI check → fulfill BE ghi vào report.ai_feedback; cập nhật tại chỗ từ danh sách trả về.
   const rateAI: AIRate = async (issue, rating, comment) => {
     const token = getToken()
@@ -661,17 +566,9 @@ export function DesignCheckPanel({ itemKey }: { itemKey: string }) {
     )
   }
 
-  const summary = report?.summary
-  // Logic khớp nhưng AI check image thấy lỗi → không để xanh, kẻo người duyệt lướt qua.
-  const aiErrors = (report?.ai?.issues || []).filter((i) => i.severity === "error").length
-  const tone =
-    report?.status !== "done"
-      ? "neutral"
-      : summary === "fail"
-        ? "fail"
-        : summary === "attention" || aiErrors > 0
-          ? "attention"
-          : "pass"
+  // AI không chạy (hết credit, quá hạn mức ngày, lỗi mạng…) = "unchecked": không bao giờ hiện xanh.
+  const summary = report?.status === "done" ? (report.ai_summary ?? "unchecked") : undefined
+  const tone = summary === undefined || summary === "unchecked" ? "neutral" : summary
   const wrap =
     tone === "fail"
       ? "bg-red-50 border-red-200"
@@ -695,67 +592,46 @@ export function DesignCheckPanel({ itemKey }: { itemKey: string }) {
       </span>
     ) : (
       <span className="inline-flex items-center gap-1 rounded bg-gray-400 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-        {report?.status === "pending" ? "ĐANG KIỂM" : "LỖI KIỂM"}
+        {summary === "unchecked" ? "CHƯA KIỂM TRA" : report?.status === "pending" ? "ĐANG KIỂM" : "LỖI KIỂM"}
       </span>
     )
 
-  // Dòng kết luận to, màu rõ — người duyệt liếc một phát là biết trạng thái, không phải
-  // dò cái badge nhỏ. problems đã gồm cả fail lẫn attention.
-  const failCount = problems.filter((f) => verdictTone(f.verdict) === "fail").length
-  const warnCount = problems.length - failCount
-  const totalCount = (report?.fields || []).length
+  // Dòng kết luận to, màu rõ — người duyệt liếc một phát là biết trạng thái, không phải dò cái
+  // badge nhỏ.
+  const aiIssues = report?.ai?.issues || []
+  const errorCount = aiIssues.filter((i) => i.severity === "error").length
+  const warnCount = aiIssues.length - errorCount
+  const unread = (report?.ai_unread || []).filter((u) => u.kind === "unread")
+  const noOption = (report?.ai_unread || []).filter((u) => u.kind === "no_option")
+  const layerNames = (list: DesignCheckAIUnread[]) =>
+    list.map((u) => (u.file ? `${u.where} (${shortFile(u.file, report?.item_key)})` : u.where)).join(", ")
   const statusLine =
-    report?.status === "done" ? (
-      tone === "fail" ? (
-        <div className="flex items-center gap-2 mb-2">
-          <XCircle className="h-6 w-6 text-red-600 shrink-0" />
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-red-700 leading-tight">
-              {failCount} field sai lệch so với {report?.manual ? "note của khách" : "dữ liệu điền"}
-            </p>
-            <p className="text-[11px] text-gray-600">
-              {warnCount > 0 ? `${warnCount} field cần xem thêm · ` : ""}
-              {matches.length}/{totalCount} field khớp
-            </p>
-          </div>
-        </div>
-      ) : tone === "attention" && warnCount === 0 ? (
-        <div className="flex items-center gap-2 mb-2">
-          <AlertTriangle className="h-6 w-6 text-amber-500 shrink-0" />
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-amber-700 leading-tight">
-              Khớp {report?.manual ? "note" : "dữ liệu điền"} — AI thấy {aiErrors} lỗi so với đơn khách
-            </p>
-            <p className="text-[11px] text-gray-600">
-              {matches.length}/{totalCount} field khớp · xem khung AI check image bên dưới
-            </p>
-          </div>
-        </div>
-      ) : tone === "attention" ? (
-        <div className="flex items-center gap-2 mb-2">
-          <AlertTriangle className="h-6 w-6 text-amber-500 shrink-0" />
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-amber-700 leading-tight">
-              {warnCount} field cần xem lại
-            </p>
-            <p className="text-[11px] text-gray-600">
-              {matches.length}/{totalCount} field khớp
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 mb-2">
-          <CheckCircle2 className="h-6 w-6 text-green-600 shrink-0" />
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-green-700 leading-tight">
-              {report?.manual ? "Thiết kế khớp note của khách" : "Thiết kế khớp dữ liệu điền"}
-            </p>
-            <p className="text-[11px] text-gray-600">
-              {matches.length}/{totalCount} field khớp
-            </p>
-          </div>
-        </div>
-      )
+    summary === "fail" ? (
+      <StatusLine
+        icon={<XCircle className="h-6 w-6 text-red-600 shrink-0" />}
+        title={`AI thấy ${errorCount} lỗi so với đơn khách`}
+        titleClass="text-red-700"
+        detail={warnCount > 0 ? `${warnCount} lưu ý cần xem thêm` : undefined}
+      />
+    ) : summary === "attention" ? (
+      <StatusLine
+        icon={<AlertTriangle className="h-6 w-6 text-amber-500 shrink-0" />}
+        title={warnCount > 0 ? `AI có ${warnCount} lưu ý` : `${unread.length} layer không đọc được — cần tự xem`}
+        titleClass="text-amber-700"
+      />
+    ) : summary === "pass" ? (
+      <StatusLine
+        icon={<CheckCircle2 className="h-6 w-6 text-green-600 shrink-0" />}
+        title="Chữ trên thiết kế khớp đơn khách"
+        titleClass="text-green-700"
+      />
+    ) : summary === "unchecked" ? (
+      <StatusLine
+        icon={<HelpCircle className="h-6 w-6 text-gray-500 shrink-0" />}
+        title="Chưa kiểm tra — AI không chạy"
+        titleClass="text-gray-700"
+        detail={`Cần tự đối chiếu với đơn, hoặc bấm "Kiểm lại" sau.${report?.ai_error ? ` Lý do: ${report.ai_error}` : ""}`}
+      />
     ) : null
 
   return (
@@ -792,42 +668,21 @@ export function DesignCheckPanel({ itemKey }: { itemKey: string }) {
         <p className="text-xs text-gray-600">Đang chờ máy designer đọc lại PSD…</p>
       )}
 
-      {report?.status === "done" && (
-        <div className="space-y-1">
-          {statusLine}
-          {problems.length > 0 && (
-            <div className="space-y-1">
-              {problems.map((f, i) => (
-                <FieldRow key={`${f.file}-${f.field_number}-${i}`} field={f} itemKey={report?.item_key} />
-              ))}
-            </div>
-          )}
-          {matches.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowMatches((v) => !v)}
-              className="flex items-center gap-1 text-[11px] text-gray-500 hover:text-gray-700"
-            >
-              {showMatches ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-              {matches.length} field khớp với {report?.manual ? "note" : "lần điền"}
-            </button>
-          )}
-          {showMatches && (
-            <div className="space-y-1">
-              {matches.map((f, i) => (
-                <FieldRow key={`${f.file}-${f.field_number}-m${i}`} field={f} itemKey={report?.item_key} />
-              ))}
-            </div>
-          )}
-          <p className="text-[10px] text-gray-400 italic">
-            {report?.manual
-              ? "AI không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh"
-              : "So sánh PSD với dữ liệu đã điền — chỉ để tham khảo, vẫn cần xem ảnh."}
-          </p>
-        </div>
-      )}
+      {statusLine}
       {report?.ai && (
-        <AIReview ai={report.ai} feedback={report.ai_feedback || []} onRate={rateAI} itemKey={report.item_key} />
+        <AIReview
+          ai={report.ai}
+          feedback={report.ai_feedback || []}
+          onRate={rateAI}
+          itemKey={report.item_key}
+          manual={report.manual}
+        />
+      )}
+      {unread.length > 0 && (
+        <p className="mt-1 text-[11px] text-amber-800">Không đọc được trên PSD, cần tự xem: {layerNames(unread)}</p>
+      )}
+      {noOption.length > 0 && (
+        <p className="mt-1 text-[10px] text-gray-500">Máy chưa so được lựa chọn: {layerNames(noOption)}</p>
       )}
     </div>
   )
