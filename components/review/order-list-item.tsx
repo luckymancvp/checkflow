@@ -12,7 +12,7 @@ import { formatDistanceToNow } from "date-fns"
 import type { Order } from "@/types/order"
 import { isAmazonOrder, listingUrl, listingUrlTitle } from "@/lib/listing-url"
 import { isMeraOrder, useNoNeedDesignProductTypes } from "@/hooks/use-no-need-design-product-types"
-import type { DesignCheckSummaryRow } from "@/types/design-check"
+import type { DesignCheckAISummary, DesignCheckSummaryRow } from "@/types/design-check"
 
 interface OrderListItemProps {
   order: Order
@@ -20,30 +20,38 @@ interface OrderListItemProps {
   designCheck?: DesignCheckSummaryRow | null
 }
 
+// Theo kết quả AI (ai_summary). Không có = verify lỗi / đang chờ: không badge, khỏi nhiễu danh sách.
+const DESIGN_CHECK_BADGE: Record<DesignCheckAISummary, { label: string; title: string; className: string }> = {
+  fail: {
+    label: "AI: có lỗi",
+    title: "AI design check: chữ trên PSD có lỗi so với đơn khách — mở đơn để xem chi tiết",
+    className: "bg-red-50 text-red-700 border-red-200 hover:bg-red-50",
+  },
+  attention: {
+    label: "AI: chú ý",
+    title: "AI design check: có lưu ý hoặc layer không đọc được — mở đơn để xem chi tiết",
+    className: "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-50",
+  },
+  pass: {
+    label: "AI: khớp",
+    title: "AI design check: chữ trên PSD khớp đơn khách (vẫn cần xem ảnh)",
+    className: "bg-green-50 text-green-700 border-green-200 hover:bg-green-50",
+  },
+  unchecked: {
+    label: "AI: chưa kiểm tra",
+    title: "AI design check không chạy được cho đơn này — cần tự đối chiếu",
+    className: "bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-50",
+  },
+}
+
 function DesignCheckBadge({ row }: { row: DesignCheckSummaryRow }) {
-  if (row.status === "done" && row.summary === "fail") {
-    const n = (row.counts?.mismatch ?? 0) + (row.counts?.layer_missing ?? 0)
-    return (
-      <Badge className="bg-red-50 text-red-700 border-red-200 hover:bg-red-50 text-xs" title="AI design check: có field sai lệch với dữ liệu đã điền — mở đơn để xem chi tiết">
-        AI: {n > 0 ? `${n} sai lệch` : "sai lệch"}
-      </Badge>
-    )
-  }
-  if (row.status === "done" && row.summary === "attention") {
-    return (
-      <Badge className="bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-50 text-xs" title="AI design check: có điểm cần chú ý (designer sửa tay / không đọc được…)">
-        AI: chú ý
-      </Badge>
-    )
-  }
-  if (row.status === "done") {
-    return (
-      <Badge className="bg-green-50 text-green-700 border-green-200 hover:bg-green-50 text-xs" title="AI design check: chữ trên PSD khớp dữ liệu đã điền (vẫn cần xem ảnh)">
-        AI: khớp
-      </Badge>
-    )
-  }
-  return null // pending / error: không badge — tham khảo thôi, không làm nhiễu danh sách
+  if (!row.ai_summary) return null
+  const { label, title, className } = DESIGN_CHECK_BADGE[row.ai_summary]
+  return (
+    <Badge className={`${className} text-xs`} title={title}>
+      {label}
+    </Badge>
+  )
 }
 
 export function OrderListItem({ order, designCheck }: OrderListItemProps) {
